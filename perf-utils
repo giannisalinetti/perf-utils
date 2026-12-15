@@ -3,54 +3,40 @@ set -e -o pipefail
 
 case "$1" in
     -h|--help)
-      # Print help 
-      echo -e "Usage:\n\nperf-utils [flags]"
+      echo -e "Usage:\n\nperf-utils [flags]\n"
       echo -e "Flags:\n\n-h, --help\t\tPrint command help"
-      echo -e "--install-headers\tInstall kernel headers in the container"
       exit 0
       ;;
-    --install-headers)
-      # Set install_headers variable
-      install_headers=true
-      ;;
     "")
-      # No flag
       ;;
     *)
-      # Any other wrong flag
-      echo -e "perf-utils: error: unknown flag"
+      echo "perf-utils: error: unknown flag: $1" >&2
       exit 1
       ;;
 esac
 
 # Check root privileges
-if [ $UID -ne 0 ]; then
-    echo "perf-utils: fatal: this script must be run as root."
+if [ "$UID" -ne 0 ]; then
+    echo "perf-utils: fatal: this script must be run as root." >&2
     exit 1
 fi
 
-# Option to install kernel headers in the container (needed by rhcos or fhcos
-# to use bcc tools). Container startup will take longer since the installation
-# is exectuted by the entrypoint script.
-if [[ -n $install_headers && $install_headers == "true" ]]; then
-    ENV="-e install_headers=true"
-    MOUNTS="-v /lib/modules:/lib/modules:ro -v /proc:/proc -v /etc/passwd:/etc/passwd -v /:/mnt/rootdir"
-else
-    ENV=""
-    MOUNTS="-v /lib/modules:/lib/modules:ro -v /proc:/proc -v /etc/passwd:/etc/passwd -v /usr/src:/usr/src:ro -v /:/mnt/rootdir"
-fi
+# Set PERF_UTILS_IMAGE to run another image, such as a local build
+IMG="${PERF_UTILS_IMAGE:-quay.io/gbsalinetti/perf-utils:latest}"
+ARGS=(
+    -it --rm --name perf-utils
+    --privileged --network=host --pid=host
+    -v /lib/modules:/lib/modules:ro
+    -v /etc/passwd:/etc/passwd:ro
+    -v /:/mnt/rootdir
+)
 
-# Define command arguments
-ARGS="-it --rm --name perf-utils --privileged --network=host --pid=host"
-IMG="quay.io/gbsalinetti/perf-utils"
-TAG="latest"
-
-# Execute with the appropriate runtime
-if [ -x /usr/bin/podman ]; then
-    exec /usr/bin/podman run ${ARGS} ${ENV} ${MOUNTS} ${IMG}:${TAG}
-elif [ -x /usr/bin/docker]; then
-    exec /usr/bin/docker run ${ARGS} ${ENV} ${MOUNTS} ${IMG}:${TAG}
+# Execute with the available runtime
+if command -v podman > /dev/null; then
+    exec podman run "${ARGS[@]}" "$IMG"
+elif command -v docker > /dev/null; then
+    exec docker run "${ARGS[@]}" "$IMG"
 else
-    echo "perf-utils: fatal: container runtime not installed"
+    echo "perf-utils: fatal: container runtime not installed" >&2
     exit 1
 fi

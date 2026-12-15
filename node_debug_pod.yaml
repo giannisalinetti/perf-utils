@@ -9,13 +9,15 @@ spec:
   - command:
     - /bin/fio
     args:
-    - --name=randwrite 
-    - --iodepth=1 -
-    - --rw=randwrite 
-    - --bs=4m 
+    - --name=randwrite
+    - --iodepth=1
+    - --rw=randwrite
+    - --bs=4m
     - --size=256M
+    - --directory=/host/var/tmp
+    - --unlink=1
     image: quay.io/gbsalinetti/perf-utils:latest
-    imagePullPolicy: IfNotPresent
+    imagePullPolicy: Always
     name: perf-utils-00
     resources: {}
     securityContext:

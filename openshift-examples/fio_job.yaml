@@ -8,7 +8,7 @@ metadata:
 spec:
   completions: 1
   parallelism: 1
-  backofflimit: 0
+  backoffLimit: 0
   template:
     metadata:
       labels:
@@ -21,12 +21,13 @@ spec:
         - --name=fsyncwrite
         - --ioengine=sync
         - --fdatasync=1
-        - --iodepth=1
         - --rw=write
-        - --bs=4m 
+        - --bs=2300
         - --size=22m
+        - --directory=/host/var/tmp
+        - --unlink=1
         image: quay.io/gbsalinetti/perf-utils:latest
-        imagePullPolicy: IfNotPresent
+        imagePullPolicy: Always
         name: perf-utils-00
         securityContext:
           privileged: true

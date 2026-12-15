@@ -5,19 +5,17 @@
 image:
   repository: quay.io/gbsalinetti/perf-utils
   tag: latest
-  pullPolicy: IfNotPresent
+  pullPolicy: Always
 
+# Node to run on (required)
 nodeName: ""
 hostNetwork: true
 hostPid: true
 
-securityContext: {}
-  # capabilities:
-  #   drop:
-  #   - ALL
-  # readOnlyRootFilesystem: true
-  # runAsNonRoot: true
-  # runAsUser: 1000
+# Most tools need a privileged container running as root
+securityContext:
+  privileged: true
+  runAsUser: 0
 
 resources: {}
   # We usually recommend not to specify default resources and to leave this as a conscious

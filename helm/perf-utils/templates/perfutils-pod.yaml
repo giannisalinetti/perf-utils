@@ -3,18 +3,16 @@ kind: Pod
 metadata:
   annotations:
     openshift.io/scc: privileged
-  name: name: {{ regexReplaceAll "\\W+" .Values.nodeName "-" }}-perfutils
+  name: {{ regexReplaceAll "\\W+" (required "nodeName is required" .Values.nodeName) "-" | lower }}-perfutils
 spec:
   containers:
-  - command:
-    - /bin/bash
-    image: {{ .Values.image.repository }}:{{ .Values.image.tag }}
+  - image: {{ .Values.image.repository }}:{{ .Values.image.tag }}
     imagePullPolicy: {{ .Values.image.pullPolicy }}
-    name: name: {{ regexReplaceAll "\\W+" .Values.nodeName "-" }}-perfutils
-    resources: {}
+    name: perf-utils
+    resources:
+      {{- toYaml .Values.resources | nindent 6 }}
     securityContext:
-      privileged: true
-      runAsUser: 0
+      {{- toYaml .Values.securityContext | nindent 6 }}
     stdin: true
     stdinOnce: true
     tty: true
@@ -25,9 +23,6 @@ spec:
   hostNetwork: {{ .Values.hostNetwork }}
   hostPID: {{ .Values.hostPid }}
   nodeName: {{ .Values.nodeName }}
-  priority: 0
-  securityContext: {}
-  serviceAccount: default
   serviceAccountName: default
   tolerations:
   - effect: NoExecute

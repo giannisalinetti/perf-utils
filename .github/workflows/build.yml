@@ -1,0 +1,63 @@
+name: build
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  schedule:
+    - cron: "0 4 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: quay.io/gbsalinetti/perf-utils
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: shellcheck perf-utils entrypoint.sh pmcd_service.sh tests/*.sh
+      - run: helm lint helm/perf-utils --set nodeName=node-0
+      - run: helm template test helm/perf-utils --set nodeName=node-0.example.com
+
+  build:
+    needs: lint
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: make build
+      - run: make test
+      - name: Push architecture image
+        if: vars.PUBLISH == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        env:
+          QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+          QUAY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}
+        run: |
+          echo "$QUAY_PASSWORD" | podman login -u "$QUAY_USERNAME" --password-stdin quay.io
+          podman push perf-utils "docker://$IMAGE:latest-${{ matrix.arch }}"
+
+  publish:
+    needs: build
+    if: vars.PUBLISH == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Push multi-arch manifest
+        env:
+          QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+          QUAY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}
+        run: |
+          echo "$QUAY_PASSWORD" | podman login -u "$QUAY_USERNAME" --password-stdin quay.io
+          podman manifest create perf-utils "docker://$IMAGE:latest-amd64" "docker://$IMAGE:latest-arm64"
+          for tag in latest "$(date +%Y%m%d)"; do
+            podman manifest push --all perf-utils "docker://$IMAGE:$tag"
+          done
