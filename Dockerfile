@@ -1,52 +1,41 @@
-# Multistage build: BCC build image
-FROM docker.io/library/fedora
-MAINTAINER Gianni Salinetti <gsalinet@redhat.com>
+FROM docker.io/library/fedora:latest
 
-USER root
+LABEL org.opencontainers.image.title="perf-utils" \
+      org.opencontainers.image.description="Performance analysis and troubleshooting tools" \
+      org.opencontainers.image.authors="Gianni Salinetti <gsalinet@redhat.com>" \
+      org.opencontainers.image.source="https://github.com/giannisalinetti/perf-utils"
 
-WORKDIR /
+# Performance and troubleshooting tools, grouped by purpose:
+# profiling and tracing, eBPF, system monitoring, network, storage, general
+RUN dnf upgrade -y --refresh && \
+    dnf install -y --setopt=install_weak_deps=False \
+        perf flamegraph flamegraph-stackcollapse flamegraph-stackcollapse-perf \
+        strace ltrace valgrind elfutils \
+        bpftrace bpftool bpftop libbpf-tools \
+        pcp pcp-system-tools pcp-atop pcp-pmda-trace sysstat htop iotop-c nmon glances \
+        lsof procps-ng numactl \
+        iproute iproute-tc ethtool iw iperf3 tcpdump iptraf-ng iftop net-tools \
+        bind-utils iptables-nft nftables httpd-tools wget \
+        fio hdparm lvm2 nvme-cli \
+        dmidecode pciutils openssl man-db python3 && \
+    dnf clean all
 
-# Install dependencies to build bcc-tools
-RUN dnf update -y && \
-    dnf install -y wget elfutils-libelf-devel cmake ethtool iperf3 libstdc++ \
-        libstdc++-devel bison flex ncurses-devel python3-netaddr python3-pip \
-        gcc gcc-c++ make zlib-devel luajit luajit-devel clang clang-devel \
-        llvm llvm-devel llvm-static openssl kernel-devel && \
-    dnf clean all -y && rm -rf /var/cache/dnf
+# MinIO warp (S3 benchmark) is not packaged in Fedora.
+# When bumping the version, update both checksums.
+ARG WARP_VERSION=1.8.2
+ARG WARP_SHA256_AMD64=fc7661a6b952800fbc8422cf0f72ae82726f82aa80065d15f50125f8bf5ca5fa
+ARG WARP_SHA256_ARM64=eac81b9dc74c9dcc00daf15c0c04200d1a668614dda936307886b9b966629fd2
+RUN case "$(uname -m)" in \
+        x86_64)  arch=amd64; sum="${WARP_SHA256_AMD64}" ;; \
+        aarch64) arch=arm64; sum="${WARP_SHA256_ARM64}" ;; \
+        *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+    esac && \
+    curl -fsSL -o /usr/local/bin/warp \
+        "https://dl.min.io/aistor/warp/release/linux-${arch}/archive/warp.v${WARP_VERSION}" && \
+    echo "${sum}  /usr/local/bin/warp" | sha256sum -c - && \
+    chmod 0755 /usr/local/bin/warp
 
-# Build bcc tools with libbpf submodule
-RUN mkdir /tmp/bcc_build_output && \
-    wget -O /tmp/bcc.tar.gz https://github.com/iovisor/bcc/releases/download/v0.21.0/bcc-src-with-submodule.tar.gz && \
-    tar --no-same-owner -zxvf /tmp/bcc.tar.gz -C /tmp && \
-    make -C /tmp/bcc/libbpf-tools && \
-    sh -c 'find /tmp/bcc/libbpf-tools/ -type f -perm 0755 -exec mv {} /tmp/bcc_build_output/ \;' && \
-    sh -c 'find /tmp/bcc/libbpf-tools/ -type l -name *dist -o -name *lower -exec mv {} /tmp/bcc_build_output/ \;'
-
-# Multistage build: Runtime image
-FROM docker.io/library/fedora
-
-WORKDIR /
-COPY --from=0 /tmp/bcc_build_output/* /usr/local/bin/
-
-# Install performance and troubleshooting tools
-RUN  dnf install -y \
-        iproute wget ethtool wireless-tools iperf3 perf sysstat pcp pcp-system-tools pcp-pmda-trace \
-        python3 lsof tcpdump strace ltrace iotop nmon htop iptraf-ng net-tools iftop \
-        glances valgrind dmidecode elfutils pciutils man bind-utils fio \
-        flamegraph flamegraph-stackcollapse.noarch flamegraph-stackcollapse-perf.noarch \
-        hdparm lvm2 iptables nftables bpftrace httpd-tools && \
-    dnf clean all -y
-
-# Install Warp binary release
-RUN wget -O /tmp/warp_0.5.0_Linux_x86_64.tar.gz https://github.com/minio/warp/releases/download/v0.5.0/warp_0.5.0_Linux_x86_64.tar.gz && \
-    tar --no-same-owner -zxvf /tmp/warp_0.5.0_Linux_x86_64.tar.gz -C /tmp && \
-    mv /tmp/warp /usr/local/bin && \
-    rm -rf /tmp/warp_logo.png /tmp/LICENSE /tmp/README.md
-
-
-COPY entrypoint.sh pmcd_service.sh /
-RUN chmod +x /entrypoint.sh /pmcd_service.sh
-
+COPY --chmod=0755 entrypoint.sh pmcd_service.sh /
 
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["/bin/bash"]

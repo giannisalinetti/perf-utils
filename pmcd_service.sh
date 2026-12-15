@@ -1,44 +1,26 @@
-#!/bin/sh
-# Start pmcd in the background
+#!/bin/bash
+# Start or stop pmcd (Performance Co-Pilot daemon) without an init system
 
-exec=/usr/share/pcp/lib/pmcd
-pidfile=/run/pcp/pmcd.pid
-
-if [ ! -d $pcpdir ]; then
-    mkdir $pcpdir
-fi 
+pmcd_rc=/usr/libexec/pcp/lib/pmcd
 
 case "$1" in
     start)
-        pmcd_exists=`pidof pmcd`
-        if [ ! -z ${pmcd_exists} ]; then
-	    echo "Pmcd is already running on the host"
+        # With --pid=host this also detects a pmcd running on the host
+        if pidof pmcd > /dev/null; then
+            echo "pmcd is already running"
             exit 0
         fi
-
-	if [ ! -f $pidfile ]; then
-            echo "Starting pmcd..."
-	    nohup $exec start > /dev/null 2>&1 &
-            sleep 3
-	    echo `pidof pmcd` > $pidfile
-	else
-	    echo "Pmcd already started in the perf-utils container"
-	fi
+        mkdir -p /run/pcp
+        exec "$pmcd_rc" start
         ;;
     stop)
-        echo "Stopping pmcd..."
-        if [ -f $pidfile ]; then
-            kill $(cat $pidfile) && rm -f $pidfile
-        fi
+        exec "$pmcd_rc" stop
         ;;
     -h|--help)
-      # Print help 
-      echo "Usage:"
-      echo "  $(basename $0) start|stop"
-      ;;
+        echo "Usage: $(basename "$0") start|stop"
+        ;;
     *)
-    ;;
-esac 
-
-exit 0
-
+        echo "Usage: $(basename "$0") start|stop" >&2
+        exit 1
+        ;;
+esac

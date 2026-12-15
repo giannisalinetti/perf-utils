@@ -9,14 +9,11 @@ echo -e "_  .___/\___//_/    /_/         \__,_/ \__/ /_/  /_/  /____/"
 echo -e "/_/\n"                                                           
 echo -e "### Performance analysis and troubleshooting tools collection ###\n" 
 
-# Mount Kernel debugfs (needed by bcc and tracing)
-mount -t debugfs none /sys/kernel/debug/
-
-# Install kernel headers for bcc tools
-if [[ -n ${install_headers} && ${install_headers} == 'true' ]]; then
-    echo "Installing package kernel-devel to provide embedded kernel headers..."
-    yum install -y -q kernel-devel
-    echo "Package $(rpm -q kernel-devel) installed successfully."
+# Mount kernel debugfs (needed by some tracing tools). Not fatal: the other tools
+# still work when the container is not privileged.
+if ! mountpoint -q /sys/kernel/debug; then
+    mount -t debugfs none /sys/kernel/debug 2>/dev/null || \
+        echo "warning: cannot mount debugfs, some tracing tools may not work" >&2
 fi
 
 exec "$@"

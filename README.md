@@ -1,122 +1,92 @@
-# Perf-Utils - Performance Analisys Utilities
+# perf-utils
 
-This is the repository of the **perf-utils** image that holds a set of utilities
-for performance analysis and troubleshooting. It is especially useful on immutable
-systems like Fedora CoreOS and Red Hat CoreOS, or production systems where no extra 
-packages can be installed.
+A container image with performance analysis and troubleshooting tools, for hosts
+where you cannot or do not want to install packages: Fedora CoreOS, RHEL CoreOS
+and other immutable or locked-down systems.
 
-The perf-utils image is based on the official CentOS base image and is available 
-on [quay.io](quay.io/gbsalinetti/perf-utils).
+The image is built on the latest Fedora release and is available at
+`quay.io/gbsalinetti/perf-utils`.
 
-### Warning for production systems
-Running some performance tools (like strace) on production environments can impact the 
-overall performances of the system. Use them at your own risk.
+> **Warning:** some tools (strace, for example) can noticeably slow down the
+> processes they observe, and the container runs privileged with access to the
+> host file system. Be careful on production systems.
 
-## Installed Packages
-The following packages are installed:
-- perf
-- pcp
-- pcp-system-tools
-- pcp-pmda-trace
-- lsof
-- sysstat
-- tcpdump
-- iotop
-- fio
-- nmon
-- htop
-- strace
-- ltrace
-- valgrind
-- dmidecode
-- elfutils
-- python3
-- pciutils
-- bind-utils
-- man
-- hdparm 
-- lvm2 
-- iptables 
-- nftables
-- warp
-- bpftrace
-- iptraf
-- wireless-tools
-- flamegraph
-- net-tools
-- iproute
-- iftop
-- glances
-- httpd-tools
+## What is inside
 
-# Compiled tools
-The following list of tools was directly compiled from master branch:
-- libbpf-tools (libpf CO-RE compiled bcc-tools)
+| Area | Tools |
+|---|---|
+| Profiling and tracing | perf, flamegraph, strace, ltrace, valgrind, elfutils |
+| eBPF | bpftrace, bpftool, bpftop, libbpf-tools |
+| System monitoring | pcp, sysstat, htop, iotop, nmon, glances, lsof, numactl |
+| Network | iproute, tc, ethtool, iw, iperf3, tcpdump, iptraf-ng, iftop, net-tools, dig, iptables, nftables, ab |
+| Storage | fio, hdparm, lvm2, nvme-cli, warp (S3) |
+| Hardware | dmidecode, pciutils |
 
-## How to run
-The perf-utils container must be executed as a privileged container. 
-To run the container directly from podman/docker CLI:
+The eBPF tools from `libbpf-tools` carry a `bpf-` prefix: `bpf-opensnoop`,
+`bpf-biolatency`, `bpf-execsnoop` and so on. They need no kernel headers, only a
+kernel with BTF (`/sys/kernel/btf/vmlinux` must exist on the host).
+
+## Running it
+
+### On a host
 ```
-$ sudo podman run -it --rm \
+$ sudo podman run -it --rm --pull=newer \
   --privileged --network=host --pid=host \
-  -v /lib/modules:/lib/modules:ro -v /usr/src:/usr/src:ro -v /proc:/proc -v /:/mnt/rootdir \
+  -v /lib/modules:/lib/modules:ro -v /:/mnt/rootdir \
   quay.io/gbsalinetti/perf-utils
 ```
 
-The `perf-utils` script from this repository manages the execution of the
-container in a simple and fast way:
+The [perf-utils](perf-utils) script runs a similar command with podman or docker:
 ```
 $ sudo ./perf-utils
 ```
 
-#### Approach 1: Manual container creation
-If you choose to freely run your contianer, first start the container without 
-mounting the `/usr/src` host directory:
+The host file system is available under `/mnt/rootdir`.
+
+### On OpenShift or Kubernetes
+No manifest is needed. The host file system is available under `/host`:
 ```
-$ sudo podman run -it --rm \
-  --privileged --network=host --pid=host \
-  -v /lib/modules:/lib/modules:ro -v /proc:/proc -v /:/mnt/rootdir \
-  quay.io/gbsalinetti/perf-utils
+$ oc debug node/<node> --image=quay.io/gbsalinetti/perf-utils
+$ kubectl debug node/<node> -it --profile=sysadmin --image=quay.io/gbsalinetti/perf-utils
 ```
 
-When the container is started, install the `kernel-devel` package. The pacakge
-comes from the repositories built into the image and could not match the host
-kernel version, so the complete functionality of all bcc tools come with no
-warranty in this use case.
+For a pod that outlives your session, use the Helm chart. It needs
+**cluster-admin** privileges:
 ```
-# yum install -y kernel-devel
-```
-
-#### Approach 2: Using perf-utils script
-If you use the `perf-utils` script from this repository you can simply run:
-```
-$ sudo ./perf-utils --install-headers
+$ helm install ./helm/perf-utils --set nodeName=master-0 --generate-name
+$ oc exec -it master-0-perfutils -- /bin/bash
 ```
 
-With the above flag enabled, the entrypoint script will take care of installing 
-the haeders.
+## Recipes
 
-Enjoy you bcc tools installed under `/usr/share/bcc/tools`!
+### CPU flame graph
+Sample all CPUs for 30 seconds and write the graph to the host:
+```
+# perf record -F 99 -a -g -o /tmp/perf.data -- sleep 30
+# perf script -i /tmp/perf.data | stackcollapse-perf.pl | flamegraph.pl > /mnt/rootdir/var/tmp/cpu.svg
+```
 
-### PCP script
-Performance Co-Pilot runs the `pmcd` service in the background. While this is
-normally started by systemd, the perf-utils container has no init system and
-the daemon can be started manually using the file `/pmcd_service.sh`.
-To start the service:
+### eBPF tracing
+```
+# bpf-biolatency 10 1     # block I/O latency histogram over 10 seconds
+# bpf-opensnoop           # files being opened, system-wide
+# bpf-execsnoop           # new processes
+# bpftop                  # running eBPF programs and their cost
+```
+
+### Performance Co-Pilot
+The container has no init system, so start `pmcd` by hand:
 ```
 # /pmcd_service.sh start
-```
-
-To stop the service:
-```
+# pcp atop
 # /pmcd_service.sh stop
 ```
 
-### Storage benchmark with fio
+### Storage latency for etcd
 Fio is a tool to benchmark storage IOPS and can be useful to evaluate disk 
 performances with etcd.
-This example of fio show a write/sync test on an RHCOS system. The directory 
-used is the /var/tmp of the system (which is writable) mount to the to the 
+This example shows a write/sync test on an RHCOS system. The directory 
+used is the /var/tmp of the system (which is writable) mounted in the 
 `/mnt/rootdir/var/tmp` folder in the container:
 ```
 # fio --rw=write --ioengine=sync --fdatasync=1 \
@@ -130,8 +100,8 @@ including both `write` and `fdatasync` syscalls.
 
 The fio command example above simulates the sequential writes of etcd 
 (`--rw=write`) followed by fdatasync (`--fdatasync=1`). The size value is an
-approximazione of an etcd write to the wal file.
-Update the size accordingly to the average write value of you cluster (write
+approximation of an etcd write to the wal file.
+Update the size according to the average write value of your cluster (write
 syscall returns the written bytes in ssize_t format). The following example
 uses strace to track down writes to wal files.
 ```
@@ -143,99 +113,33 @@ The output of the fsync/fdatasync from the fio command should be under 10000 use
 If the system is already running a consistent workload (like an etcd instance) 
 the output of the fsyncs will be greater.
 
-
-### Running on OpenShift
-The preferred approach to run perf-utils is by using the 
-[perfutils-operator](https://github.com/giannisalinetti/perfutils-operator), 
-which provides, along with a generic perf-utils pods, other specialized 
-Custom Resource Definitions which can be used to run commands on targed 
-nodes, for example `fio`.
-
-When the operator is not an option users can install the image using **Helm**.
-The provided Helm charts is a useful tool to run a perf-utils pod in OpenShift
-with a parametric approach to dynamically provide the node name. You must have 
-**cluster-admin** privileges on your cluster.
-
-To install the chart with custom *noodeName*:
+To run the same benchmark as a Job on a cluster node, set `nodeName` in
+[fio_job.yaml](openshift-examples/fio_job.yaml), then:
 ```
-$ helm install ./helm/perf-utils --set nodeName=master-0 --generate-name
+$ oc adm policy add-scc-to-user privileged -z default
+$ oc apply -f openshift-examples/fio_job.yaml
+$ oc logs job/fio-sample
 ```
 
-Once started you will notice a pod running in the namespace:
-```
-$ oc get pods
-NAME                 READY   STATUS    RESTARTS   AGE
-master-0-perfutils   1/1     Running   0          7s
-```
+The Job writes to `/var/tmp` on the node. If etcd is on a dedicated disk, change
+`--directory` to a path on that disk.
 
-You can run `oc rsh` or `oc exec` to run a shell in the container and 
-execute commands.
+## Building
 ```
-$ oc exec -it master-0-perfutils /bin/bash
+$ make build
+$ make test
+$ make test-privileged    # uses sudo: checks perf, eBPF and host access on this machine
 ```
 
-By default the chart sets the host root file system mount point under the `/host` 
-folder.
-
-### Other OpenShift examples
-It is possible to run specific commands using the perf-utils image. 
-The `openshift_examples` contains some examples of targeted executions.
-The `fio_job.yaml` file is an example of a Kubernetes Job that runs a fio
-benchmark good for testing etcd performances.
-
-Before creating the Job, assign to the `default` service account of the project
-the **Privileged** SCC:
+To try the wrapper script with a local build:
 ```
-$ oc adm policy add-scc-to-user Privileged -z default
+$ sudo PERF_UTILS_IMAGE=localhost/perf-utils ./perf-utils
 ```
 
-Update the `nodeName` field in the manifest before running (**TODO**: deliver
-services as CRD with perfutils-operator).
-After creating the job the pod is executed and outputs can be collected with the `oc logs` command:
-```
-$ oc apply -f openshift-examples/fio_job.yaml 
-pod/master-0-bench created
+GitHub Actions builds and tests the image for amd64 and arm64 on every change and
+once a month. Publishing to Quay is off by default. To enable it, set the
+repository variable `PUBLISH` to `true` and add the secrets `QUAY_USERNAME` and
+`QUAY_PASSWORD` (a robot account with write access).
 
-$ oc get pods
-NAME               READY   STATUS      RESTARTS   AGE
-fio-sample-lcjsg   0/1     Completed   0          28m
-
-$ oc logs fio-sample-lcjsg
-fsyncwrite: (g=0): rw=write, bs=(R) 4096KiB-4096KiB, (W) 4096KiB-4096KiB, (T) 4096KiB-4096KiB, ioengine=sync, iodepth=1
-fio-3.7
-Starting 1 process
-fsyncwrite: Laying out IO file (1 file / 22MiB)
-
-fsyncwrite: (groupid=0, jobs=1): err= 0: pid=8: Thu Nov 12 17:37:09 2020
-  write: IOPS=48, BW=192MiB/s (202MB/s)(20.0MiB/104msec)
-    clat (usec): min=1718, max=4066, avg=2350.51, stdev=978.89
-     lat (usec): min=1856, max=4163, avg=2536.22, stdev=947.18
-    clat percentiles (usec):
-     |  1.00th=[ 1713],  5.00th=[ 1713], 10.00th=[ 1713], 20.00th=[ 1713],
-     | 30.00th=[ 1778], 40.00th=[ 1778], 50.00th=[ 1975], 60.00th=[ 1975],
-     | 70.00th=[ 2212], 80.00th=[ 2212], 90.00th=[ 4080], 95.00th=[ 4080],
-     | 99.00th=[ 4080], 99.50th=[ 4080], 99.90th=[ 4080], 99.95th=[ 4080],
-     | 99.99th=[ 4080]
-  lat (msec)   : 2=60.00%, 4=20.00%, 10=20.00%
-  fsync/fdatasync/sync_file_range:
-    sync (usec): min=12990, max=31657, avg=18097.90, stdev=7729.29
-    sync percentiles (usec):
-     |  1.00th=[13042],  5.00th=[13042], 10.00th=[13042], 20.00th=[13042],
-     | 30.00th=[14222], 40.00th=[14222], 50.00th=[14484], 60.00th=[14484],
-     | 70.00th=[17171], 80.00th=[17171], 90.00th=[31589], 95.00th=[31589],
-     | 99.00th=[31589], 99.50th=[31589], 99.90th=[31589], 99.95th=[31589],
-     | 99.99th=[31589]
-  cpu          : usr=1.94%, sys=10.68%, ctx=59, majf=0, minf=12
-  IO depths    : 1=200.0%, 2=0.0%, 4=0.0%, 8=0.0%, 16=0.0%, 32=0.0%, >=64=0.0%
-     submit    : 0=0.0%, 4=100.0%, 8=0.0%, 16=0.0%, 32=0.0%, 64=0.0%, >=64=0.0%
-     complete  : 0=0.0%, 4=100.0%, 8=0.0%, 16=0.0%, 32=0.0%, 64=0.0%, >=64=0.0%
-     issued rwts: total=0,5,0,0 short=5,0,0,0 dropped=0,0,0,0
-     latency   : target=0, window=0, percentile=100.00%, depth=1
-
-Run status group 0 (all jobs):
-  WRITE: bw=192MiB/s (202MB/s), 192MiB/s-192MiB/s (202MB/s-202MB/s), io=20.0MiB (20.0MB), run=104-104msec
-```
-
-
-### Maintainers
+## Maintainer
 Gianni Salinetti <gsalinet@redhat.com>
